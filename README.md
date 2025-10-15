@@ -1,4 +1,4 @@
-# Vulnerable POS System
+# Vulnerable Point-of-Sale Demo App
 
 ## ⚠️ WARNING
 
