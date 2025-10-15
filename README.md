@@ -64,8 +64,6 @@ vulnerable-pos-system/
 
 ```bash
 mvn clean compile
-mvn package
-mvn exec:java -Dexec.mainClass="com.retailpos.POSApplication"
 ```
 
 ## Technical Details
