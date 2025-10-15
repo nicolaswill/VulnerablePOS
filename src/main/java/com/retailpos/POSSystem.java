@@ -10,6 +10,7 @@ import com.retailpos.model.Transaction;
 import com.retailpos.network.SecureChannel;
 import com.retailpos.security.LegacyCrypto;
 import com.retailpos.security.PaymentEncryption;
+import com.retailpos.storage.EncryptedStorage;
 import com.retailpos.transaction.TransactionEncryptor;
 
 import javax.crypto.SecretKey;
@@ -47,6 +48,7 @@ public class POSSystem {
     private KeyDerivation keyDerivation;
     private DataStorage dataStorage;
     private SecureChannel secureChannel;
+    private EncryptedStorage encryptedStorage;
     
     private Map<String, Customer> customers;
     private Map<String, Product> products;
@@ -67,6 +69,11 @@ public class POSSystem {
         byte[] channelKey = EncryptionConfig.getEncryptionKey().getEncoded();
         byte[] macKey = "HmacKeyForChannel".getBytes();
         this.secureChannel = new SecureChannel(channelKey, macKey);
+        
+        // Initialize encrypted storage with hardcoded keys
+        byte[] storageKey = EncryptionConfig.getEncryptionKey().getEncoded();
+        byte[] storageMacKey = "StorageHmacKey123".getBytes();
+        this.encryptedStorage = new EncryptedStorage(storageKey, storageMacKey);
         
         // Initialize data structures
         this.customers = new HashMap<>();
@@ -258,6 +265,47 @@ public class POSSystem {
         // All keys are hardcoded in source code!
         String encrypted = encryptionConfig.encryptData("Sensitive POS Data");
         System.out.println("Data encrypted with hardcoded key: " + encrypted);
+    }
+    
+    /**
+     * Stores audit logs with encrypted storage.
+     * Demonstrates decrypt-then-MAC vulnerability on plaintext.
+     */
+    public void storeAuditLog(String logEntry) throws Exception {
+        System.out.println("\n=== Storing Audit Log ===");
+        
+        String recordId = "AUDIT-" + System.currentTimeMillis();
+        String auditData = String.format("[%s] %s", recordId, logEntry);
+        
+        // Store encrypted audit log
+        encryptedStorage.storeEncrypted(recordId, auditData);
+        System.out.println("Audit log encrypted and stored: " + recordId);
+        
+        // Retrieve and verify
+        String retrieved = encryptedStorage.retrieveEncrypted(recordId);
+        System.out.println("Audit log retrieved: " + retrieved);
+        
+        if (!auditData.equals(retrieved)) {
+            throw new SecurityException("Audit log integrity check failed!");
+        }
+    }
+    
+    /**
+     * Archives sensitive customer records with encryption.
+     * Demonstrates the same decrypt-then-MAC pattern for customer PII.
+     */
+    public void archiveCustomerRecords(List<Customer> customersToArchive) throws Exception {
+        System.out.println("\n=== Archiving Customer Records ===");
+        
+        for (Customer customer : customersToArchive) {
+            String recordId = "ARCHIVE-CUST-" + customer.getCustomerId();
+            String customerJson = customer.serialize();
+            
+            encryptedStorage.storeEncrypted(recordId, customerJson);
+            System.out.println("Archived customer: " + customer.getCustomerId());
+        }
+        
+        System.out.println("Archived " + customersToArchive.size() + " customer records.");
     }
     
     // Getters

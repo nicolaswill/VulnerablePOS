@@ -32,14 +32,12 @@ public class POSApplication {
             // Demonstrate vulnerabilities
             demonstrateVulnerabilities(pos);
             
-            System.out.println("\n╔═══════════════════════════════════════════════════════════════╗");
-            System.out.println("║                  DEMONSTRATION COMPLETE                       ║");
-            System.out.println("║                                                               ║");
-            System.out.println("║  Review the code to identify all 8 vulnerability categories  ║");
-            System.out.println("║  See README.md for detailed vulnerability analysis           ║");
-            System.out.println("╚═══════════════════════════════════════════════════════════════╝");
-            
-        } catch (Exception e) {
+        System.out.println("\n╔═══════════════════════════════════════════════════════════════╗");
+        System.out.println("║                  DEMONSTRATION COMPLETE                       ║");
+        System.out.println("║                                                               ║");
+        System.out.println("║  Review the code to identify all vulnerability categories    ║");
+        System.out.println("║  See VULNERABILITIES.md for detailed analysis                ║");
+        System.out.println("╚═══════════════════════════════════════════════════════════════╝");        } catch (Exception e) {
             System.err.println("Error running demonstration: " + e.getMessage());
             e.printStackTrace();
         }
@@ -77,21 +75,26 @@ public class POSApplication {
         System.out.println("\n[4/8] Archiving transactions (ECB pattern leakage)...");
         pos.archiveTransactions();
         
-        // 4. Send secure message (demonstrates MAC-then-decrypt)
-        System.out.println("\n[5/8] Sending secure message (MAC-then-decrypt)...");
+        // 4. Send secure message (demonstrates MAC-then-decrypt on ciphertext)
+        System.out.println("\n[5/9] Sending secure message (MAC-then-decrypt)...");
         pos.sendSecureMessage("Payment processed: $999.99");
         
-        // 5. Sign receipt (demonstrates deprecated algorithms)
-        System.out.println("\n[6/8] Signing receipt with SHA-1...");
+        // 5. Store audit logs (demonstrates decrypt-then-MAC on plaintext)
+        System.out.println("\n[6/9] Storing audit logs (decrypt-then-MAC)...");
+        pos.storeAuditLog("User ADMIN processed payment TXN" + tx1.getTransactionId());
+        pos.storeAuditLog("Customer CUST001 transaction completed");
+        
+        // 6. Sign receipt (demonstrates deprecated algorithms)
+        System.out.println("\n[7/9] Signing receipt with SHA-1...");
         String receipt = "Receipt for Transaction: " + tx1.getTransactionId();
         pos.signReceipt(receipt);
         
-        // 6. Generate security codes (demonstrates insecure random)
-        System.out.println("\n[7/8] Generating security codes with insecure random...");
+        // 7. Generate security codes (demonstrates insecure random)
+        System.out.println("\n[8/9] Generating security codes with insecure random...");
         pos.generateSecurityCodes();
         
-        // 7. Show hardcoded keys (demonstrates hardcoded secrets)
-        System.out.println("\n[8/8] Demonstrating hardcoded keys...");
+        // 8. Show hardcoded keys (demonstrates hardcoded secrets)
+        System.out.println("\n[9/9] Demonstrating hardcoded keys...");
         pos.demonstrateHardcodedKeys();
         
         // Summary
@@ -102,7 +105,8 @@ public class POSApplication {
         System.out.println("✗ Hash-as-IV: TransactionEncryptor derives IV from transaction ID");
         System.out.println("✗ Insecure Random: SessionManager uses predictable PRNG");
         System.out.println("✗ Deprecated Algorithms: MD5, SHA-1, DES, RSA-1024 in use");
-        System.out.println("✗ MAC-then-Decrypt: SecureChannel decrypts before verifying MAC");
+        System.out.println("✗ MAC-then-Decrypt (Ciphertext): SecureChannel decrypts before MAC verify");
+        System.out.println("✗ Decrypt-then-MAC (Plaintext): EncryptedStorage MACs plaintext after decrypt");
         System.out.println("✗ Hardcoded Keys: EncryptionConfig embeds keys in source code");
         System.out.println("✗ Weak Key Derivation: KeyDerivation uses simple hashing");
         System.out.println("✗ ECB Mode: DataStorage preserves plaintext patterns");

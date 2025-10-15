@@ -9,6 +9,8 @@ This document provides in-depth analysis of each cryptographic vulnerability in 
 3. [Insecure Random Number Generation](#3-insecure-random-number-generation)
 4. [Deprecated Cryptographic Algorithms](#4-deprecated-cryptographic-algorithms)
 5. [MAC-then-Decrypt Pattern](#5-mac-then-decrypt-pattern)
+   - [5a. Decrypt-then-Verify on Ciphertext MAC](#5a-decrypt-then-verify-on-ciphertext-mac)
+   - [5b. Decrypt-then-MAC on Plaintext](#5b-decrypt-then-mac-on-plaintext)
 6. [Hardcoded Cryptographic Keys](#6-hardcoded-cryptographic-keys)
 7. [Weak Key Derivation](#7-weak-key-derivation)
 8. [ECB Mode Encryption](#8-ecb-mode-encryption)
@@ -295,100 +297,163 @@ Digital Signatures: CRYSTALS-Dilithium, SPHINCS+
 
 ## 5. MAC-then-Decrypt Pattern
 
-### Location
-`com.retailpos.network.SecureChannel`
+This vulnerability manifests in **two different patterns** in the codebase, both involving incorrect ordering of cryptographic operations:
 
-### Vulnerability Description
+### 5a. Decrypt-then-Verify on Ciphertext MAC
 
-The code decrypts data **before** verifying the MAC:
+**Location:** `com.retailpos.network.SecureChannel`
+
+**Vulnerability Description:**
+
+The code decrypts data **before** verifying the MAC, even though the MAC was computed on the ciphertext:
 
 ```java
-// VULNERABLE: Decrypt first
-byte[] decrypted = cipher.doFinal(ciphertext);
-
-// Verify MAC after decryption
-if (!Arrays.equals(calculatedMac, receivedMac)) {
-    throw new SecurityException("MAC verification failed");
+// On receiving side
+public String receiveMessage(byte[] iv, byte[] ciphertext, byte[] mac) {
+    // VULNERABLE: Decrypt first
+    byte[] decrypted = cipher.doFinal(ciphertext);
+    
+    // Verify MAC after decryption (but MAC was on ciphertext)
+    if (!Arrays.equals(calculatedMac, receivedMac)) {
+        throw new SecurityException("MAC verification failed");
+    }
+    return new String(decrypted);
 }
 ```
 
-### Problems
+**Why this is vulnerable:**
 
 1. **Padding Oracle**: Different errors for invalid padding vs invalid MAC
-2. **Timing Leaks**: Decryption timing varies with plaintext
+2. **Timing Leaks**: Decryption timing varies with plaintext content
 3. **`Arrays.equals()` Timing**: Not constant-time comparison
-4. **Information Leakage**: Error messages leak padding information
+4. **Plaintext Exposure**: Plaintext exists in memory before integrity verification
 
-### Attack Scenarios
+**Pattern Used:**
+- Encryption: Encrypt-then-MAC (MAC on ciphertext) ✓
+- Decryption: Decrypt-then-Verify (decrypt before verifying) ✗
 
-**Padding Oracle Attack:**
+**Attack Impact:** Padding oracle attacks can recover full plaintext
 
-```
-1. Attacker modifies ciphertext
-2. Server attempts decryption
-3. Invalid padding → Different error/timing
-4. Valid padding → Different error/timing
-5. Attacker learns one byte of plaintext
-6. Repeat for all bytes
-```
+---
 
-### Real-World Impact
+### 5b. Decrypt-then-MAC on Plaintext
 
-- CVE-2014-3566 (POODLE) - SSL 3.0 padding oracle
-- CVE-2016-2107 (Lucky 13) - TLS timing attack
-- Complete plaintext recovery possible
-- Average attack time: minutes to hours
+**Location:** `com.retailpos.storage.EncryptedStorage`
 
-### Exploitation Example
+**Vulnerability Description:**
 
-```python
-# Padding oracle attack pseudocode
-for block in ciphertext_blocks:
-    for byte_position in range(16):
-        for guess in range(256):
-            modified = modify_byte(block, byte_position, guess)
-            response = server.decrypt(modified)
-            if response.timing != expected:
-                # Found valid padding byte!
-                plaintext[byte_position] = calculate_from_guess(guess)
-```
-
-### Remediation
-
-**Option 1: Verify MAC First (Encrypt-then-MAC)**
+This is a **more severe** variant where the MAC is computed on the **plaintext after decryption**, rather than on the ciphertext:
 
 ```java
-// Verify MAC BEFORE decryption
+// On retrieval side
+public String decryptRecord(StorageRecord record) throws Exception {
+    // VULNERABLE: Decrypt FIRST
+    IvParameterSpec iv = new IvParameterSpec(record.iv);
+    Cipher cipher = Cipher.getInstance("AES/CBC/PKCS5Padding");
+    cipher.init(Cipher.DECRYPT_MODE, encryptionKey, iv);
+    byte[] plaintext = cipher.doFinal(record.ciphertext);
+    
+    // THEN compute MAC on plaintext (not ciphertext!)
+    Mac mac = Mac.getInstance("HmacSHA256");
+    mac.init(integrityKey);
+    mac.update(plaintext);  // ← MAC on PLAINTEXT!
+    byte[] calculatedTag = mac.doFinal();
+    
+    // THEN verify
+    if (!MessageDigest.isEqual(calculatedTag, record.integrityTag)) {
+        throw new SecurityException("Integrity check failed");
+    }
+    
+    return new String(plaintext);
+}
+```
+
+**Why this is MORE dangerous:**
+
+1. **No Ciphertext Protection**: The MAC doesn't authenticate the ciphertext at all
+2. **Attacker Can Manipulate**: Modify ciphertext, get decryption, server computes MAC on wrong plaintext
+3. **Padding Oracle**: Same timing/error leakage as variant 5a
+4. **Authentication Bypass**: MAC is computed on *attacker-influenced* plaintext
+5. **Plaintext Tampering**: Can craft ciphertext to decrypt to desired plaintext that passes MAC
+
+**Pattern Used:**
+- Encryption: MAC-then-Encrypt (MAC on plaintext, then encrypt) ✗
+- Decryption: Decrypt-then-MAC (decrypt, MAC plaintext, verify) ✗
+
+**Real-World Scenario:**
+- Encrypted audit logs or database records
+- Enterprise backup/archive systems
+- Any system storing encrypted data at rest with separate integrity tags
+
+**Attack Scenario:**
+
+```
+1. Attacker captures encrypted record: (IV, Ciphertext, MAC)
+2. Attacker modifies ciphertext to flip bits
+3. Server decrypts modified ciphertext → garbled plaintext
+4. Server computes MAC on garbled plaintext
+5. MAC doesn't match, but attacker learned about decryption through timing
+6. Repeat with different modifications (padding oracle)
+7. Eventually recover original plaintext
+```
+
+**Key Difference from 5a:**
+- **5a (SecureChannel)**: MAC is on ciphertext, but verified after decryption
+- **5b (EncryptedStorage)**: MAC is on plaintext, computed after decryption (worse!)
+
+---
+
+### Remediation for Both Patterns
+
+**Best Practice: Verify MAC Before Decryption (Encrypt-then-MAC)**
+
+```java
+// Correct pattern: Verify FIRST
 Mac mac = Mac.getInstance("HmacSHA256");
 mac.init(macKey);
 mac.update(ivBytes);
-mac.update(ciphertext);
+mac.update(ciphertext);  // MAC the ciphertext, not plaintext!
 byte[] calculatedMac = mac.doFinal();
 
-// Constant-time comparison
+// Constant-time comparison BEFORE any decryption
 if (!MessageDigest.isEqual(calculatedMac, receivedMac)) {
     throw new SecurityException("MAC verification failed");
 }
 
 // Only decrypt if MAC is valid
+Cipher cipher = Cipher.getInstance("AES/CBC/PKCS5Padding");
+cipher.init(Cipher.DECRYPT_MODE, keySpec, iv);
 byte[] decrypted = cipher.doFinal(ciphertext);
 ```
 
-**Option 2: Use Authenticated Encryption (GCM)**
+**Modern Solution: Use Authenticated Encryption (AEAD)**
 
 ```java
-// GCM provides built-in authentication
+// AES-GCM automatically handles authentication correctly
 Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
-cipher.init(Cipher.DECRYPT_MODE, keySpec, new GCMParameterSpec(128, nonce));
-// Automatically verifies authentication tag before returning plaintext
+GCMParameterSpec spec = new GCMParameterSpec(128, nonce);
+cipher.init(Cipher.DECRYPT_MODE, keySpec, spec);
+
+// Throws AEADBadTagException if authentication fails
+// Plaintext is never returned if authentication fails
 byte[] plaintext = cipher.doFinal(ciphertext);
 ```
+
+### Real-World Examples and Impact
+
+- **CVE-2014-3566 (POODLE)**: SSL 3.0 padding oracle via MAC-then-decrypt
+- **CVE-2016-2107 (Lucky 13)**: TLS timing attack exploiting decrypt-then-verify
+- **CVE-2002-0862**: OpenSSL CBC vulnerability allowing plaintext recovery
+- Complete plaintext recovery possible in hours to days
+- Affects millions of encrypted messages/records
 
 ### References
 
 - CVE-2014-3566 (POODLE)
 - Vaudenay's Padding Oracle Attack (2002)
+- Krawczyk, "The Order of Encryption and Authentication for Protecting Communications" (2001)
 - NIST SP 800-38D (Authenticated Encryption)
+- Bellare & Namprempre, "Authenticated Encryption: Relations among notions and analysis of the generic composition paradigm" (2000)
 
 ---
 

@@ -16,7 +16,8 @@ Demonstration of a deprecated Java POS system containing 8 cryptographic vulnera
 | 2 | Hash-as-IV | High | No | `TransactionEncryptor.java` |
 | 3 | Insecure Random | Critical | No | `SessionManager.java` |
 | 4 | Deprecated Algorithms | Critical | **Yes** | `LegacyCrypto.java` |
-| 5 | MAC-then-Decrypt | High | No | `SecureChannel.java` |
+| 5a | MAC-then-Decrypt (Ciphertext) | High | No | `SecureChannel.java` |
+| 5b | Decrypt-then-MAC (Plaintext) | Critical | No | `EncryptedStorage.java` |
 | 6 | Hardcoded Keys | Critical | No | `EncryptionConfig.java` |
 | 7 | Weak Key Derivation | High | No | `KeyDerivation.java` |
 | 8 | ECB Mode | High | No | `DataStorage.java` |
@@ -48,10 +49,12 @@ vulnerable-pos-system/
 │                   │   ├── Product.java              # Domain model
 │                   │   └── Transaction.java          # Domain model
 │                   ├── network/
-│                   │   └── SecureChannel.java        # [VULN 5] MAC-then-Decrypt
+│                   │   └── SecureChannel.java        # [VULN 5a] MAC-then-Decrypt
 │                   ├── security/
 │                   │   ├── LegacyCrypto.java         # [VULN 4] Deprecated Algorithms
 │                   │   └── PaymentEncryption.java    # [VULN 1] Static IV Reuse
+│                   ├── storage/
+│                   │   └── EncryptedStorage.java     # [VULN 5b] Decrypt-then-MAC
 │                   ├── transaction/
 │                   │   └── TransactionEncryptor.java # [VULN 2] Hash-as-IV
 │                   └── secure/                       # Secure implementations (reference)
@@ -84,9 +87,13 @@ Uses `java.util.Random(System.currentTimeMillis())` for session tokens and keys.
 
 MD5, SHA-1, DES, RSA-1024. Lines 28, 36, 46, 61.
 
-### 5. MAC-then-Decrypt - `SecureChannel.java`
+### 5a. MAC-then-Decrypt (Ciphertext) - `SecureChannel.java`
 
 Decrypts before MAC verification (padding oracle). Lines 66-71.
+
+### 5b. Decrypt-then-MAC (Plaintext) - `EncryptedStorage.java`
+
+MACs plaintext after decryption, not ciphertext. Lines 42-48.
 
 ### 6. Hardcoded Keys - `EncryptionConfig.java`
 
